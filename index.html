@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lyric Card</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#fff;color:#000;font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:560px;margin:auto;padding:16px;display:grid;gap:16px}
+.wrap{position:relative;width:100%;overflow:hidden}
+.card{position:absolute;top:0;left:0;transform-origin:0 0;overflow:hidden;background:#c9c9c9;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.card.has{touch-action:none;cursor:grab}
+.card img{position:absolute;max-width:none;pointer-events:none}
+.boxes div{position:absolute}
+.lyric,.cap{position:absolute;outline:0;user-select:text;-webkit-user-select:text;cursor:text;font-weight:700}
+.lyric{width:max-content;min-width:1em;white-space:pre-wrap;overflow-wrap:break-word}
+.bar{position:absolute;left:0;right:0;bottom:0}
+.cap{top:0;white-space:pre;overflow:hidden}
+nav{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #000;padding:8px 8px calc(8px + env(safe-area-inset-bottom));display:grid;gap:6px}
+.row{display:flex;gap:6px;justify-content:center;max-width:560px;width:100%;margin:auto}
+button,input[type=color]{height:36px;border:1px solid #000;border-radius:0;background:#fff;color:#000;font:12px "Helvetica Neue",Helvetica,Arial,sans-serif}
+button{flex:1;cursor:pointer;white-space:nowrap;touch-action:manipulation}
+input[type=color]{width:48px;padding:3px;flex:none}
+.sw{flex:0 0 36px}
+.sw[aria-pressed=true]{outline:2px solid #000;outline-offset:1px;border-color:#fff}
+.solid{background:#000;color:#fff}
+:focus-visible{outline:2px solid #06f}
+</style>
+</head>
+<body>
+<main id="main"></main>
+
+<nav id="nav">
+  <div class="row">
+    <input type="color" id="color" value="#3b3532" aria-label="Bar color">
+    <button class="sw" data-c="#3b3532" style="background:#3b3532" aria-label="Deep brown"></button>
+    <button class="sw" data-c="#e8e0d5" style="background:#e8e0d5" aria-label="Warm cream"></button>
+    <button class="sw" data-c="#2f3e34" style="background:#2f3e34" aria-label="Forest green"></button>
+    <button id="capSize">Md Caption</button>
+  </div>
+  <div class="row">
+    <button id="theme">Wht caption</button>
+    <button id="lyrSize">Md Lyric</button>
+    <button id="pos">Bottom left</button>
+  </div>
+  <div class="row">
+    <button id="upload">Upload Photo</button>
+    <button class="solid" data-dl="0">Download Square</button>
+    <button class="solid" data-dl="1">Download Wide</button>
+  </div>
+  <input type="file" id="file" accept="image/*" hidden>
+</nav>
+
+<script>
+const $ = id => document.getElementById(id);
+const FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+const SPECS = [
+  {name:'square', W:1080, H:1080, bar:100, m:56, lyr:[52,70], cap:[34,26]},
+  {name:'landscape', W:1200, H:675, bar:80, m:44, lyr:[42,56], cap:[30,23]}
+];
+const S = {
+  text:'Type your lyrics here\nEach line gets its own box',
+  cap:'ARTIST, "SONG NAME"',
+  color:'#3b3532', capSm:0, lyrLg:0, dark:0, pos:0,
+  img:null, z:1, fx:0, fy:0
+};
+const clamp = (v,a,b) => Math.min(b, Math.max(a,v));
+const ink = hex => {
+  const n = parseInt(hex.slice(1),16);
+  return (n>>16)*.299 + (n>>8&255)*.587 + (n&255)*.114 > 150 ? '#000' : '#fff';
+};
+
+function editable(el, label){
+  el.setAttribute('contenteditable','plaintext-only');
+  if(!el.isContentEditable) el.setAttribute('contenteditable','true');
+  el.setAttribute('aria-label', label);
+  el.dir = 'auto';
+  el.spellcheck = false;
+}
+
+const cards = SPECS.map(p => {
+  const wrap = document.createElement('div');
+  wrap.className = 'wrap';
+  wrap.style.aspectRatio = p.W+'/'+p.H;
+  wrap.innerHTML = '<div class="card"><img alt="" hidden><div class="boxes"></div><div class="lyric"></div><div class="bar"><div class="cap"></div></div></div>';
+  $('main').append(wrap);
+  const q = s => wrap.querySelector(s);
+  const c = {p, wrap, el:q('.card'), img:q('img'), boxes:q('.boxes'), lyric:q('.lyric'), bar:q('.bar'), cap:q('.cap'), k:1};
+  c.el.style.width = p.W+'px';
+  c.el.style.height = p.H+'px';
+  editable(c.lyric,'Lyrics');
+  editable(c.cap,'Artist and song');
+  c.lyric.textContent = S.text;
+  c.cap.textContent = S.cap;
+
+  c.lyric.addEventListener('input', () => {
+    S.text = c.lyric.innerText;
+    cards.forEach(o => { if(o!==c) o.lyric.textContent = S.text; });
+    render();
+  });
+  c.cap.addEventListener('input', () => {
+    S.cap = c.cap.innerText.replace(/\n/g,' ');
+    cards.forEach(o => { if(o!==c) o.cap.textContent = S.cap; });
+  });
+  c.cap.addEventListener('keydown', e => { if(e.key==='Enter'){ e.preventDefault(); c.cap.blur(); } });
+  c.cap.addEventListener('blur', () => c.cap.scrollLeft = 0);
+  gestures(c);
+  new ResizeObserver(() => {
+    c.k = wrap.clientWidth / p.W;
+    c.el.style.transform = `scale(${c.k})`;
+    render();
+  }).observe(wrap);
+  return c;
+});
+
+// Image placement, shared by preview and export
+function place(p){
+  const h = p.H - p.bar, i = S.img;
+  const s = Math.max(p.W/i.width, h/i.height) * S.z;
+  const w = i.width*s, ih = i.height*s;
+  return {x:(p.W-w)/2*(1-S.fx), y:(h-ih)/2*(1-S.fy), w, h:ih, sx:(w-p.W)/2, sy:(ih-h)/2};
+}
+
+function renderImage(){
+  cards.forEach(c => {
+    c.img.hidden = !S.img;
+    c.el.classList.toggle('has', !!S.img);
+    if(!S.img) return;
+    const r = place(c.p);
+    Object.assign(c.img.style, {left:r.x+'px', top:r.y+'px', width:r.w+'px', height:r.h+'px'});
+  });
+}
+
+// Reads the browser's own line wrapping so the export matches the preview
+function getLines(c){
+  const base = c.el.getBoundingClientRect(), range = document.createRange();
+  const walker = document.createTreeWalker(c.lyric, NodeFilter.SHOW_TEXT);
+  const seg = window.Intl && Intl.Segmenter ? new Intl.Segmenter() : null;
+  const lh = parseFloat(c.lyric.style.lineHeight), lines = [];
+  let node, line;
+  while((node = walker.nextNode())){
+    let i = 0;
+    const parts = seg ? Array.from(seg.segment(node.data), s => s.segment) : Array.from(node.data);
+    for(const ch of parts){
+      range.setStart(node,i);
+      i += ch.length;
+      range.setEnd(node,i);
+      if(ch==='\n' || ch==='\r\n') continue;
+      const r = Array.from(range.getClientRects()).filter(r => r.width).pop();
+      if(!r) continue;
+      const left = (r.left-base.left)/c.k, right = (r.right-base.left)/c.k;
+      const mid = (r.top+r.height/2-base.top)/c.k;
+      if(!line || Math.abs(mid-line.mid) > lh/2){
+        line = {text:'', mid, l:Infinity, r:-Infinity};
+        lines.push(line);
+      }
+      line.text += ch;
+      if(ch.trim()){
+        line.l = Math.min(line.l,left);
+        line.r = Math.max(line.r,right);
+      }
+    }
+  }
+  return lines.filter(l => l.text.trim()).map(l => ({...l, text:l.text.trim(), lh}));
+}
+
+function render(){
+  if(typeof cards === 'undefined') return;
+  const bg = S.dark ? '#000' : '#fff', fg = S.dark ? '#fff' : '#000';
+  cards.forEach(c => {
+    const p = c.p, fs = p.lyr[S.lyrLg], cs = p.cap[S.capSm];
+    const lh = Math.round(fs*1.4), pad = Math.round(fs*.28);
+    Object.assign(c.lyric.style, {
+      fontSize:fs+'px', lineHeight:lh+'px', color:fg, caretColor:fg,
+      left:p.m+pad+'px', maxWidth:p.W-2*(p.m+pad)+'px'
+    });
+    const h = c.lyric.offsetHeight;
+    const top = S.pos===0 ? p.H-p.bar-p.m-h : S.pos===1 ? p.m : (p.H-p.bar-h)/2;
+    c.lyric.style.top = top+'px';
+    Object.assign(c.bar.style, {height:p.bar+'px', background:S.color});
+    Object.assign(c.cap.style, {
+      left:p.m+'px', width:p.W*.75+'px', height:p.bar+'px',
+      fontSize:cs+'px', lineHeight:p.bar+'px', color:ink(S.color)
+    });
+    c.lines = getLines(c);
+    c.boxes.replaceChildren(...c.lines.map(l => {
+      const d = document.createElement('div');
+      Object.assign(d.style, {left:l.l-pad+'px', top:l.mid-lh/2+'px', width:l.r-l.l+pad*2+'px', height:lh+1+'px', background:bg});
+      return d;
+    }));
+  });
+  renderImage();
+}
+
+function gestures(c){
+  const pts = new Map();
+  const zoom = f => { S.z = clamp(S.z*f, 1, 6); renderImage(); };
+  c.el.addEventListener('pointerdown', e => {
+    if(!S.img || (!pts.size && e.target.isContentEditable)) return;
+    e.preventDefault();
+    document.activeElement.blur();
+    c.el.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, {x:e.clientX, y:e.clientY});
+  });
+  c.el.addEventListener('pointermove', e => {
+    const old = pts.get(e.pointerId);
+    if(!old) return;
+    const now = {x:e.clientX, y:e.clientY};
+    const other = [...pts].find(([id]) => id!==e.pointerId);
+    pts.set(e.pointerId, now);
+    let dx = now.x-old.x, dy = now.y-old.y;
+    if(other){
+      const o = other[1];
+      const before = Math.hypot(old.x-o.x, old.y-o.y);
+      if(before) zoom(Math.hypot(now.x-o.x, now.y-o.y)/before);
+      dx /= 2; dy /= 2;
+    }
+    const r = place(c.p);
+    if(r.sx>.5) S.fx = clamp(S.fx + dx/c.k/r.sx, -1, 1);
+    if(r.sy>.5) S.fy = clamp(S.fy + dy/c.k/r.sy, -1, 1);
+    renderImage();
+  });
+  ['pointerup','pointercancel','lostpointercapture'].forEach(t =>
+    c.el.addEventListener(t, e => pts.delete(e.pointerId)));
+  c.el.addEventListener('wheel', e => {
+    if(!S.img) return;
+    e.preventDefault();
+    zoom(Math.exp(-e.deltaY*.0015));
+  }, {passive:false});
+}
+
+function exportCard(c){
+  render();
+  const p = c.p, cv = document.createElement('canvas');
+  cv.width = p.W; cv.height = p.H;
+  const x = cv.getContext('2d');
+  x.fillStyle = '#c9c9c9';
+  x.fillRect(0,0,p.W,p.H);
+  if(S.img){
+    const r = place(p);
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(S.img, r.x, r.y, r.w, r.h);
+  }
+  const write = (text, left, mid, size, width) => {
+    x.font = `700 ${size}px ${FONT}`;
+    const m = x.measureText(text);
+    const a = m.fontBoundingBoxAscent || size*.92, d = m.fontBoundingBoxDescent || size*.23;
+    x.direction = /^[^A-Za-z\u00C0-\u024F]*[\u0590-\u08FF]/.test(text) ? 'rtl' : 'ltr';
+    x.textAlign = 'left';
+    x.fillText(text, left, mid+(a-d)/2, width);
+  };
+  const fs = p.lyr[S.lyrLg], pad = Math.round(fs*.28);
+  x.fillStyle = S.dark ? '#000' : '#fff';
+  c.lines.forEach(l => x.fillRect(l.l-pad, l.mid-l.lh/2, l.r-l.l+pad*2, l.lh+1));
+  x.fillStyle = S.dark ? '#fff' : '#000';
+  c.lines.forEach(l => write(l.text, l.l, l.mid, fs, l.r-l.l));
+  x.fillStyle = S.color;
+  x.fillRect(0, p.H-p.bar, p.W, p.bar);
+  x.save();
+  x.beginPath();
+  x.rect(p.m, p.H-p.bar, p.W*.75, p.bar);
+  x.clip();
+  x.fillStyle = ink(S.color);
+  write(S.cap, p.m, p.H-p.bar/2, p.cap[S.capSm]);
+  x.restore();
+
+  cv.toBlob(blob => {
+    if(!blob) return alert('Export failed. Try a smaller photo.');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `lyric-${p.name}-${p.W}x${p.H}.png`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+  }, 'image/png');
+}
+
+function setColor(v){
+  S.color = $('color').value = v;
+  document.querySelectorAll('.sw').forEach(b => b.setAttribute('aria-pressed', b.dataset.c===v));
+  render();
+}
+$('color').oninput = e => setColor(e.target.value);
+document.querySelectorAll('.sw').forEach(b => b.onclick = () => setColor(b.dataset.c));
+
+function toggle(id, key, labels){
+  $(id).onclick = e => {
+    S[key] = (S[key]+1) % labels.length;
+    e.target.textContent = labels[S[key]];
+    render();
+  };
+}
+toggle('capSize','capSm',['Md Caption','Sm Caption']);
+toggle('theme','dark',['Wht caption','Blk caption']);
+toggle('lyrSize','lyrLg',['Md Lyric','Lg Lyric']);
+toggle('pos','pos',['Bottom left','Top left','Center left']);
+
+$('upload').onclick = () => $('file').click();
+$('file').onchange = e => {
+  const file = e.target.files[0];
+  if(!file) return;
+  const url = URL.createObjectURL(file), img = new Image();
+  img.onerror = () => alert('Could not open that image. Try a JPG or PNG.');
+  img.onload = () => {
+    // Downscale very large photos to stay within mobile memory limits
+    const s = Math.min(1, 3200/Math.max(img.width,img.height));
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(img.width*s);
+    cv.height = Math.round(img.height*s);
+    cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+    URL.revokeObjectURL(url);
+    S.img = cv;
+    S.z = 1; S.fx = S.fy = 0;
+    const src = cv.toDataURL('image/jpeg',.95);
+    cards.forEach(c => c.img.src = src);
+    renderImage();
+  };
+  img.src = url;
+  e.target.value = '';
+};
+document.querySelectorAll('[data-dl]').forEach(b => b.onclick = () => exportCard(cards[b.dataset.dl]));
+
+new ResizeObserver(() => $('main').style.paddingBottom = $('nav').offsetHeight+16+'px').observe($('nav'));
+setColor(S.color);
+</script>
+</body>
+</html>
